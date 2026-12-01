@@ -835,7 +835,7 @@ captionControl.onAdd = function () {
   var div = L.DomUtil.create('div', 'leaflet-control-attribution leaflet-control');
   div.textContent = 'Data ' + DATA.generated + '  |  Site ' + DATA.siteVersion + '  |  © ' + DATA.year + ' NFWW';
   // Links to the policy pages (new tab), from the Google Docs set in <legal>
-  var LEGAL_LINKS = [{"href":"privacy.html","text":"Privacy Policy"}];
+  var LEGAL_LINKS = [{"href":"privacy.html","text":"Privacy"}];
   if (LEGAL_LINKS.length > 0) {
     var legalSpan = document.createElement('span');
     legalSpan.className = 'legal-links';
