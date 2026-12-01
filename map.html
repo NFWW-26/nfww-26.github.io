@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
 <style>
   html, body { margin: 0; height: 100%; font-family: Arial, Helvetica, sans-serif; }
-  #map { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+  #map { position: absolute; top: 0; bottom: 18px; left: 0; right: 0; }
   #key div { margin: 3px 0; }
   #key label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
   .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
@@ -157,9 +157,11 @@
   body.scm .site-icon { cursor: pointer; }
   body.scm table.details a { color: #1a5fa8; }
   /* Download panel */
-  /* Caption, attribution and policy links at the bottom right: wrap on narrow screens, clear of the scale */
-  .leaflet-bottom.leaflet-right .leaflet-control { max-width: calc(100vw - 140px); white-space: normal; line-height: 1.3; }
-  .legal-links a { display: inline-block; padding: 2px 0; }
+  /* Caption and policy link: a strip along the bottom of the screen, below the map */
+  #map-foot { position: fixed; left: 0; right: 0; bottom: 0; box-sizing: border-box; padding: 1px 6px;
+              background: #fff; border-top: 1px solid #ccc; text-align: center; color: #333;
+              font: clamp(9px, 2.8vw, 12px)/1.25 Arial, Helvetica, sans-serif; z-index: 500; }
+  #map-foot a { color: #2e5e3e; }
   .download-box { width: 280px; }
   .dl-text { margin: 0 0 8px; font-size: 14px; line-height: 1.4; white-space: normal; }
   .dl-note { margin: 0 0 10px; font-size: 12px; color: #555; line-height: 1.4; white-space: normal; }
@@ -206,6 +208,7 @@
 </head>
 <body>
 <div id="map"></div>
+<div id="map-foot"></div>
 <div id="tools">
   <div class="tool-wrap" data-tool="filter">
     <button type="button" class="tool-btn" aria-expanded="false" aria-label="Filter" title="Filter">
@@ -631,7 +634,28 @@ function buildPopup(marker, s) {
   return wrap;
 }
 
+// Caption and policy link along the bottom of the screen, below the map, so they have the full width.
+// The map is made shorter by the height of this strip (it grows if the text wraps on a very narrow phone).
+var LEGAL_LINKS = [{"href":"privacy.html","text":"Privacy"},{"href":"cookies.html","text":"Cookies"},{"href":"terms.html","text":"Terms"}];
+var CAPTION_TEXT = '© ' + DATA.year + ' NFWW | ' + DATA.siteVersion + ' '+ DATA.generated;
+var mapEl = document.getElementById('map');
+var footEl = document.getElementById('map-foot');
+footEl.appendChild(document.createTextNode(CAPTION_TEXT));
+LEGAL_LINKS.forEach(function (l) {
+  footEl.appendChild(document.createTextNode(' | '));
+  var a = document.createElement('a');
+  a.href = l.href;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.textContent = l.text;
+  footEl.appendChild(a);
+});
+function sizeMapFoot() { mapEl.style.bottom = footEl.offsetHeight + 'px'; }
+sizeMapFoot();
+window.addEventListener('resize', function () { sizeMapFoot(); map.invalidateSize(); });
+
 var map = L.map('map', { attributionControl: false, zoomControl: false });
+
 // Panes set the drawing order. Leaflet's sample circles are in the overlay pane (400).
 // CSO and WWTW symbols go just below that, so samples sit on top of them.
 // Site codes go above the samples and above the cluster icons.
@@ -829,31 +853,7 @@ viewControl.onAdd = function () {
 };
 viewControl.addTo(map);
 
-// Static caption at the bottom right, styled like the Leaflet attribution
-var captionControl = L.control({ position: 'bottomright' });
-captionControl.onAdd = function () {
-  var div = L.DomUtil.create('div', 'leaflet-control-attribution leaflet-control');
-  div.textContent = 'Data ' + DATA.generated + '  |  Site ' + DATA.siteVersion + '  |  © ' + DATA.year + ' NFWW';
-  // Links to the policy pages (new tab), from the Google Docs set in <legal>
-  var LEGAL_LINKS = [{"href":"privacy.html","text":"Privacy"}];
-  if (LEGAL_LINKS.length > 0) {
-    var legalSpan = document.createElement('span');
-    legalSpan.className = 'legal-links';
-    LEGAL_LINKS.forEach(function (l) {
-      legalSpan.appendChild(document.createTextNode('  |  '));
-      var a = document.createElement('a');
-      a.href = l.href;
-      a.target = '_blank';
-      a.rel = 'noopener';
-      a.textContent = l.text;
-      legalSpan.appendChild(a);
-    });
-    div.appendChild(legalSpan);
-  }
-  L.DomEvent.disableClickPropagation(div);
-  return div;
-};
-captionControl.addTo(map);
+// (The caption now sits in the strip below the map: see #map-foot.)
 
 var layers = {};    // one group per month: a cluster group or a plain group, depending on the toggle
 var markers = {};   // the marker objects for each month, kept so the groups can be rebuilt
@@ -1955,7 +1955,13 @@ function mapImageBlob() {
         return el.id === 'tools' || (el.classList && el.classList.contains('view-bar'));
       },
       onclone: function (doc) {
-        doc.querySelectorAll('#map .legal-links').forEach(function (x) { x.parentNode.removeChild(x); });
+        var corner = doc.querySelector('#map .leaflet-bottom.leaflet-right');
+        if (corner) {
+          var cap = doc.createElement('div');
+          cap.className = 'leaflet-control-attribution leaflet-control';
+          cap.textContent = CAPTION_TEXT;
+          corner.insertBefore(cap, corner.firstChild);
+        }
         // Sample circles: Leaflet draws them in an SVG, which html2canvas places wrongly.
         // Hide the SVG in the copy and draw each visible sample as a plain circle instead.
         var overlay = doc.querySelector('#map .leaflet-overlay-pane');
