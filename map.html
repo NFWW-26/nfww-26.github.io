@@ -275,6 +275,14 @@
       <details class="tool-section">
         <summary data-help="displayOptions">Options</summary>
         <label><input type="checkbox" id="cluster-toggle"> Group nearby samples</label>
+        <label class="label-row">Sample mode
+          <select id="mode-select">
+            <option value="latest" selected>Latest</option>
+            <option value="average">Average</option>
+            <option value="max">Max</option>
+            <option value="min">Min</option>
+          </select>
+        </label>
         <label class="label-row">Sample labels
           <select id="label-select">
             <option value="none" selected>None</option>
@@ -406,8 +414,8 @@ var DATA_PROBLEM = '';
 var majorMinor = function (v) { return String(v).split('.').slice(0, 2).join('.'); };
 if (typeof NFWW_DATA === 'undefined') {
   DATA_PROBLEM = 'The data file (data.js) could not be loaded. Check that data.js has been uploaded to the same folder as this page, then reload the page.';
-} else if (majorMinor(NFWW_DATA.siteVersion) !== majorMinor('V1.3.3')) {
-  DATA_PROBLEM = 'This page is version V1.3.3 but its data file (data.js) is version ' + NFWW_DATA.siteVersion + '. Run both Create data and Create website, and upload all the files to the same folder. If you have just uploaded them, reload the page with Ctrl+F5.';
+} else if (majorMinor(NFWW_DATA.siteVersion) !== majorMinor('V1.3.11')) {
+  DATA_PROBLEM = 'This page is version V1.3.11 but its data file (data.js) is version ' + NFWW_DATA.siteVersion + '. Run both Create data and Create website, and upload all the files to the same folder. If you have just uploaded them, reload the page with Ctrl+F5.';
 }
 if (DATA_PROBLEM) {
   document.body.innerHTML = '<p style="margin:24px;max-width:600px;font:16px/1.5 Arial,Helvetica,sans-serif;color:#222">' + DATA_PROBLEM + '</p>';
@@ -448,10 +456,13 @@ function saveSettings() {
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({
       param: currentParam,
       labels: labelMode,
+      mode: sampleMode,
       base: baseId,
       cluster: clusteringOn,
       infra: infraSaved,
       sites: sitesOn,
+      park: parkOn,
+      water: waterOn,
       dateMode: dateMode,
       rangeDays: rangeDays,
       catchOff: off,
@@ -471,6 +482,7 @@ var labelMode = (SAVED.labels === 'value' || SAVED.labels === 'site') ? SAVED.la
 // The text for a sample's label, or '' for no label
 function labelFor(s) {
   if (labelMode === 'value') {
+    if (sampleMode !== 'latest') return statText(s);
     var v = s.vals[currentParam];
     if (v === null || v === undefined) return '';
     if (typeof v === 'number') return Number.isInteger(v) ? v.toLocaleString('en-GB') : String(v);
@@ -503,6 +515,68 @@ if (SAVED.siteTypes && typeof SAVED.siteTypes === 'object') {
 }
 DATA.samples.forEach(function (s, i) { s.idx = i; s.category = s.cats[currentParam]; s.siteType = sampleSiteType(s); });
 
+// Sample mode: 'latest' colours each sample by its own result. 'average', 'max' and 'min' colour every
+// sample at a site by that figure for the site, over the dates chosen in Filter.
+var sampleMode = (SAVED.mode === 'average' || SAVED.mode === 'max' || SAVED.mode === 'min') ? SAVED.mode : 'latest';
+var MODE_WORDS = { average: 'average', max: 'maximum', min: 'minimum' };
+
+// A result as a number, or null for no result. A range counts as its higher figure.
+// "Too High to Count" counts as above every limit.
+function numericResult(v) {
+  var t = String(v === null || v === undefined ? '' : v).split(',').join('').trim();
+  if (/too high/i.test(t)) return Infinity;
+  var m = t.match(/^[<>]? *([0-9]+(?:[.][0-9]+)?)(?: *(?:-|–|to) *([0-9]+(?:[.][0-9]+)?))?$/i);
+  if (!m) return null;
+  return m[2] ? Math.max(Number(m[1]), Number(m[2])) : Number(m[1]);
+}
+
+function bandFor(n) {
+  if (n === null) return 'Absent';
+  var t = DATA.params[currentParam].thresholds;
+  return n > t.VHigh ? 'VHigh' : n > t.High ? 'High' : n > t.Med ? 'Med' : 'Low';
+}
+
+// The site figure as text, or '' if the site has no result in the dates chosen
+function statText(s) {
+  if (s.stat === null || s.stat === undefined) return '';
+  return s.stat === Infinity ? 'Too high to count' : s.stat.toLocaleString('en-GB', { maximumFractionDigits: 3 });
+}
+
+// Sets each sample's colour band (and its marker's) for the parameter and mode on show
+function applyColours() {
+  var bySite = {};
+  if (sampleMode !== 'latest') {
+    DATA.samples.forEach(function (s) {
+      var n = numericResult(s.vals[currentParam]);
+      if (n === null || !dateOn(s)) return;
+      (bySite[s.loc] = bySite[s.loc] || []).push(n);
+    });
+  }
+  DATA.samples.forEach(function (s) {
+    if (sampleMode === 'latest') { s.category = s.cats[currentParam]; return; }
+    var list = bySite[s.loc] || [];
+    var n = null;
+    if (list.length) {
+      if (sampleMode === 'max') n = Math.max.apply(null, list);
+      else if (sampleMode === 'min') n = Math.min.apply(null, list);
+      else n = list.reduce(function (a, b) { return a + b; }, 0) / list.length;
+      // Rounded so the colour agrees with the figure shown
+      n = n >= 100 ? Math.round(n) : Math.round(n * 1000) / 1000;
+    }
+    s.stat = n;
+    s.statCount = list.length;
+    s.category = bandFor(n);
+  });
+  DATA.months.forEach(function (m) {
+    (markers[m] || []).forEach(function (mk) {
+      mk.options.category = mk.wqSample.category;
+      mk.setStyle({ fillColor: DATA.colours[mk.wqSample.category] });
+      // Clicking a date in a pop-up fixes its content, so set it to be rebuilt next time it opens
+      mk.getPopup().setContent(function () { return buildPopup(mk, mk.wqSample); });
+    });
+  });
+}
+
 function esc(v) {
   return String(v === null || v === undefined ? '' : v)
     .replace(/&/g, '&amp;')
@@ -514,8 +588,10 @@ function esc(v) {
 function popupHtml(s) {
   var p = DATA.params[currentParam];
   var html = '<div class="pop-title">' + esc(s.siteName || s.siteCode || 'Sample') + '</div>';
-  html += '<div class="pop-cat" style="border-left: 4px solid ' + esc(DATA.colours[s.category]) + ';">' +
-          esc(p.title) + ': ' + esc(p.labels[s.category]) + '</div>';
+  var own = s.cats[currentParam];
+  html += '<div class="pop-cat" style="border-left: 4px solid ' + esc(DATA.colours[own]) + ';">' +
+          esc(p.title) + ': ' + esc(p.labels[own]) + '</div>';
+
   html += '<table class="details">';
   s.details.forEach(function (d) {
     html += '<tr><th>' + esc(d.label) + '</th><td>' + esc(d.value) + '</td></tr>';
@@ -602,7 +678,7 @@ var OVERLAP_PX = 17;
 // newest first. A sample is visible if its date, colour and catchment are switched on.
 // Samples at the same location always overlap, so they are always listed together.
 function samplesAtSpot(marker) {
-  var origin = map.latLngToContainerPoint(marker.getLatLng());
+  var origin = map.latLngToContainerPoint([marker.wqSample.lat, marker.wqSample.lng]);
   return DATA.samples
     .filter(function (o) {
       if (!dateOn(o)) return false;
@@ -617,11 +693,12 @@ function samplesAtSpot(marker) {
 
 // Builds the pop-up for a marker. If several samples share the spot, lists their dates
 // and shows the selected one's details. Clicking a date switches the pop-up to it.
-function buildPopup(marker, s) {
+function buildPopup(marker, s, fixedGroup, fixedPopup) {
   var wrap = document.createElement('div');
   L.DomEvent.disableClickPropagation(wrap);
   L.DomEvent.disableScrollPropagation(wrap);
-  var group = samplesAtSpot(marker);
+  // A cluster pop-up passes its own list of samples; a single marker's pop-up works it out
+  var group = fixedGroup || samplesAtSpot(marker);
   // Several samples at this spot: fixed-width popup, so the date buttons never re-flow
   if (group.length > 1) wrap.className = 'pop-multi';
 
@@ -630,6 +707,17 @@ function buildPopup(marker, s) {
     heading.className = 'pop-heading';
     heading.textContent = group.length + ' samples at this point';
     wrap.appendChild(heading);
+  }
+
+  if (sampleMode !== 'latest' && s.statCount && group.filter(function (o) { return o.spot === s.spot; }).length > 1) {
+    var site = document.createElement('div');
+    site.innerHTML = '<div class="pop-cat" style="border-left: 4px solid ' + esc(DATA.colours[s.category]) + ';"><b>Site ' +
+                     MODE_WORDS[sampleMode] + ': ' + esc(statText(s)) + '</b> (' + s.statCount +
+                     (s.statCount === 1 ? ' result' : ' results') + ' in date range)</div>';
+    wrap.appendChild(site);
+  }
+
+  if (group.length > 1) {
 
     var list = document.createElement('div');
     list.className = 'pop-dates';
@@ -637,13 +725,13 @@ function buildPopup(marker, s) {
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'pop-date' + (o === s ? ' active' : '');
-      b.innerHTML = '<span class="swatch" style="background:' + esc(DATA.colours[o.category]) + '"></span>' +
+      b.innerHTML = '<span class="swatch" style="background:' + esc(DATA.colours[o.cats[currentParam]]) + '"></span>' +
                     esc(ukDate(o.date)) + (o.time ? ' ' + esc(o.time) : '');
       b.addEventListener('click', function (e) {
         L.DomEvent.stop(e);   // keep the click inside the pop-up
-        var popup = marker.getPopup();
+        var popup = fixedPopup || marker.getPopup();
         if (popup) {
-          popup.setContent(buildPopup(marker, o));
+          popup.setContent(buildPopup(marker, o, fixedGroup, fixedPopup));
           popup.update();
         }
       });
@@ -879,16 +967,29 @@ viewControl.addTo(map);
 
 // (The caption now sits in the strip below the map: see #map-foot.)
 
-var layers = {};    // one group per month: a cluster group or a plain group, depending on the toggle
+var sampleLayer = null;   // one group for all samples: a cluster group or a plain group, depending on the toggle
 var markers = {};   // the marker objects for each month, kept so the groups can be rebuilt
 var counts = {};
 DATA.samples.forEach(function (s) {
   counts[s.month] = (counts[s.month] || 0) + 1;
 });
 
+// Newest sample first
+function newestFirst(a, b) {
+  return (b.wqSample.date + ' ' + b.wqSample.time).localeCompare(a.wqSample.date + ' ' + a.wqSample.time) ||
+         b.wqSample.idx - a.wqSample.idx;
+}
+
+// All the sample markers behind the circles in a cluster
+function clusterSamples(cluster) {
+  var all = [];
+  cluster.getAllChildMarkers().forEach(function (mk) { all = all.concat(mk.wqList); });
+  return all;
+}
+
 // Draws a cluster in the colour of its most severe sample, showing the number of samples
 function clusterIcon(cluster) {
-  var children = cluster.getAllChildMarkers();
+  var children = clusterSamples(cluster);
   var worst = 'Absent';
   children.forEach(function (m) {
     if (SEVERITY[m.options.category] > SEVERITY[worst]) worst = m.options.category;
@@ -900,46 +1001,102 @@ function clusterIcon(cluster) {
     html: '<div style="box-sizing:border-box;width:40px;height:40px;border-radius:50%;' +
           'background:' + DATA.colours[worst] + ';border:2px solid #333;color:' + textColour + ';' +
           'font:bold 13px Arial,Helvetica,sans-serif;line-height:36px;text-align:center;' +
-          'box-shadow:0 1px 4px rgba(0,0,0,.4);">' + children.length + '</div>'
+          'box-shadow:0 1px 4px rgba(0,0,0,.4);">' + cluster.getChildCount() + '</div>'
   });
 }
 
-// Puts the month layers on the map oldest first, so the latest samples are drawn on top.
-// In Range mode every month stays on, and the date filter is applied per marker through isVisible().
-// Called after any month is switched on or off, or the markers are rebuilt.
-function drawMonths() {
+// Puts the sample group on the map and restacks the circles oldest first, so the latest samples are on top.
+// The date filter is applied per marker through isVisible(). Called after the markers are filtered or rebuilt.
+function drawMonths(keepView) {
+  if (!SCM && !map.hasLayer(sampleLayer)) sampleLayer.addTo(map);
   DATA.months.slice().reverse().forEach(function (m) {
-    if (map.hasLayer(layers[m])) map.removeLayer(layers[m]);
-    if (!SCM && (dateMode === 'range' || monthOn[m])) layers[m].addTo(map);
+    markers[m].forEach(function (mk) {
+      if (map.hasLayer(mk)) mk.bringToFront();
+    });
   });
-  fitToVisible();
+  if (!keepView) fitToVisible();
   updateLabels();
   updateDownloadCount();
 }
 
 var clusteringOn = SAVED.cluster === true;
+var GROUP_ALL_MODES = false;
+
+// True when grouping is forced on: outside Latest mode, unless the config allows the choice
+function groupLocked() { return sampleMode !== 'latest' && !GROUP_ALL_MODES; }
 var monthBox = document.getElementById('months');
 
-// Creates an empty group for one month, clustered or plain depending on the toggle
+// Creates an empty sample group, clustered or plain depending on the toggle.
+// Clusters never fan out (spiderfy): clicks are handled by openCluster().
 function makeGroup() {
-  if (clusteringOn) {
-    return L.markerClusterGroup({ maxClusterRadius: 40, iconCreateFunction: clusterIcon });
+  if (clusteringOn || groupLocked()) {
+    var group = L.markerClusterGroup({ maxClusterRadius: OVERLAP_PX, iconCreateFunction: clusterIcon,
+                                       spiderfyOnMaxZoom: false, zoomToBoundsOnClick: false });
+    group.on('clusterclick clusterkeypress', openCluster);
+    return group;
   }
   return L.featureGroup();
 }
 
-// Rebuilds every month's group after a filter or the cluster toggle changes,
-// only adding markers that are currently visible, then restacks the months
-function rebuildGroups() {
+// Adds one circle for each spot to the group: the newest visible sample there. That circle keeps the
+// list of all the visible samples at the spot, for the cluster numbers and colours.
+function fillGroup() {
+  var spots = {};
   DATA.months.forEach(function (m) {
-    if (map.hasLayer(layers[m])) map.removeLayer(layers[m]);
-    layers[m].clearLayers();
-    layers[m] = makeGroup();
     markers[m].forEach(function (mk) {
-      if (isVisible(mk)) layers[m].addLayer(mk);
+      if (!isVisible(mk)) return;
+      var k = mk.wqSample.spot;
+      (spots[k] = spots[k] || []).push(mk);
     });
   });
-  drawMonths();
+  Object.keys(spots).forEach(function (k) {
+    var list = spots[k].sort(newestFirst);
+    list[0].wqList = list;
+    sampleLayer.addLayer(list[0]);
+  });
+}
+
+// A click on a cluster zooms in if zooming can separate its samples. If they are all at one spot, or the map
+// is already at maximum zoom, one pop-up lists every sample in the cluster, newest first.
+function openCluster(e) {
+  if (e.type === 'clusterkeypress' && e.originalEvent.keyCode !== 13) return;
+  var cluster = e.layer;
+  var list = clusterSamples(cluster).sort(newestFirst);
+  var top = map.getMaxZoom();
+  var first = map.project(list[0].getLatLng(), top);
+  var oneSpot = list.every(function (mk) {
+    return map.project(mk.getLatLng(), top).distanceTo(first) <= OVERLAP_PX;
+  });
+  if (!oneSpot && map.getZoom() < top) {
+    cluster.zoomToBounds({ padding: [20, 20] });
+    return;
+  }
+  var group = list.map(function (mk) { return mk.wqSample; });
+  var popup = L.popup({ maxWidth: 380, maxHeight: 420, offset: [0, -14] }).setLatLng(cluster.getLatLng());
+  popup.setContent(buildPopup(list[0], group[0], group, popup));
+  popup.openOn(map);
+}
+
+// Rebuilds the sample group after a filter or the cluster toggle changes,
+// only adding markers that are currently visible
+// Outside Latest mode the map always groups: the box shows ticked and greyed out.
+// clusteringOn keeps the visitor's own choice, which comes back in Latest mode.
+function syncClusterBox() {
+  var box = document.getElementById('cluster-toggle');
+  box.disabled = groupLocked();
+  box.checked = box.disabled || clusteringOn;
+  box.parentNode.style.color = box.disabled ? '#999' : '';
+  box.parentNode.style.cursor = box.disabled ? 'default' : '';
+}
+
+function rebuildGroups(keepView) {
+  syncClusterBox();
+  applyColours();
+  if (labelMode === 'value') applyLabels();
+  if (sampleLayer) map.removeLayer(sampleLayer);
+  sampleLayer = makeGroup();
+  fillGroup();
+  drawMonths(keepView);
   saveSettings();
 }
 
@@ -957,12 +1114,11 @@ function fitToSites() {
   return true;
 }
 
-// Fits the map to the samples that are in a month switched on and currently visible
+// Fits the map to the samples currently visible
 function fitToVisible() {
   if (SCM) return fitToSites();
   var bounds = L.latLngBounds([]);
   DATA.months.forEach(function (m) {
-    if (!map.hasLayer(layers[m])) return;
     markers[m].forEach(function (mk) {
       if (isVisible(mk)) bounds.extend(mk.getLatLng());
     });
@@ -974,7 +1130,23 @@ function fitToVisible() {
   return true;
 }
 
-// Build one group per month, with a tick box in the filter box. All months are on by default.
+// Co-located samples share one circle. A spot is one location, joined with any other location too close
+// to be separated from it even at maximum zoom.
+var SPOT_OF_LOC = {};
+var SPOT_POINTS = [];
+DATA.samples.forEach(function (s) {
+  if (SPOT_OF_LOC[s.loc] === undefined) {
+    var pt = map.project([s.lat, s.lng], map.getMaxZoom());
+    var n = 0;
+    while (n < SPOT_POINTS.length && SPOT_POINTS[n].distanceTo(pt) > OVERLAP_PX) n++;
+    if (n === SPOT_POINTS.length) SPOT_POINTS.push(pt);
+    SPOT_OF_LOC[s.loc] = n;
+  }
+  s.spot = SPOT_OF_LOC[s.loc];
+});
+
+// Make the markers, with a tick box for each month in the filter box. All months are on by default.
+applyColours();
 DATA.months.forEach(function (m) {
   markers[m] = [];
 
@@ -995,30 +1167,27 @@ DATA.months.forEach(function (m) {
     markers[m].push(marker);
   });
 
-  layers[m] = makeGroup();
-  markers[m].forEach(function (mk) {
-    if (isVisible(mk)) layers[m].addLayer(mk);
-  });
-
   var label = document.createElement('label');
   var box = document.createElement('input');
   box.type = 'checkbox';
   box.checked = true;
   box.addEventListener('change', function () {
     monthOn[m] = box.checked;
-    drawMonths();
+    rebuildGroups();
   });
   label.appendChild(box);
   label.appendChild(document.createTextNode(' ' + monthLabel(m) + ' (' + (counts[m] || 0) + ')'));
   monthBox.appendChild(label);
 });
 
-// Put the months on the map, oldest first
+// Put the samples on the map
+sampleLayer = makeGroup();
+fillGroup();
 drawMonths();
 
 document.getElementById('cluster-toggle').addEventListener('change', function (e) {
   clusteringOn = e.target.checked;
-  rebuildGroups();
+  rebuildGroups(true);
 });
 
 // Monitoring-site diamonds. Shown or hidden from the Legend's Other Layers section. Off by default.
@@ -1136,6 +1305,66 @@ if (SCM && navigator.geolocation) {
 if (sitesOn) siteLayer.addTo(map);
 if (infraOn) infraLayer.addTo(map);
 
+// National Park boundary and Watercourses: GeoJSON files kept in the same folder as data.js.
+// Each is fetched the first time it is switched on. Both sit just above the basemap, below everything else,
+// with the Park underneath the Watercourses. They are drawn on canvas, not SVG, for the Copy map image button.
+var parkOn = SAVED.park === true;
+var waterOn = SAVED.water === true;
+
+function geoOverlay(file, paneName, zIndex, style, name, credits) {
+  map.createPane(paneName);
+  map.getPane(paneName).style.zIndex = zIndex;
+  var group = L.layerGroup();
+  var renderer = L.canvas({ pane: paneName, padding: 0.5 });
+  var started = false;
+  var shown = false;
+  function load() {
+    if (started) return;
+    started = true;
+    fetch(encodeURI(file)).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (geo) {
+      var options = L.extend({
+        pane: paneName,
+        renderer: renderer,
+        interactive: false,
+        filter: function (f) { return !!f.geometry && f.geometry.type.indexOf('Point') === -1; }
+      }, style);
+      L.geoJSON(geo, options).addTo(group);
+    }).catch(function () {
+      started = false;   // ticking the box again retries
+      showToast('The ' + name + ' layer could not be loaded.', 6000);
+    });
+  }
+  return function (on) {
+    if (on === shown) return;
+    shown = on;
+    if (on) { group.addTo(map); load(); }
+    else map.removeLayer(group);
+    // The credits go in the map's attribution corner while the layer is on; identical credits are shown once
+    credits.forEach(function (c) {
+      if (on) map.attributionControl.addAttribution(c);
+      else map.attributionControl.removeAttribution(c);
+    });
+  };
+}
+
+// The file names come from <map> in the config. With no name there is no layer and no Legend tick box.
+var PARK_FILE = "New Forest National Park Boundary.geojson";
+var WATER_FILE = "";
+var OGL_URL = 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/';
+var OS_DATA = '<a href="' + OGL_URL + '" target="_blank" rel="noopener">OS data</a>';
+var OS_RIVERS = '<a href="' + OGL_URL + '" target="_blank" rel="noopener">OS Open Rivers</a>';
+var showPark = PARK_FILE ? geoOverlay(PARK_FILE, 'parkPane', 350,
+  { color: '#c9a800', weight: 2, fillColor: '#ffe000', fillOpacity: 0.2 }, 'National Park', [OS_DATA]) : null;
+var showWater = WATER_FILE ? geoOverlay(WATER_FILE, 'waterPane', 360,
+  { color: '#1565c0', weight: 1.5, opacity: 0.9 }, 'Watercourses', [OS_DATA, OS_RIVERS]) : null;
+if (!showPark) parkOn = false;
+if (!showWater) waterOn = false;
+if (parkOn) showPark(true);
+if (waterOn) showWater(true);
+
 // Catchment tick boxes. All on by default.
 var catchBox = document.getElementById('catchments');
 Object.keys(catchmentOn).sort().forEach(function (name) {
@@ -1159,7 +1388,7 @@ function setAllMonths(on) {
     boxes[i].checked = on;
     monthOn[m] = on;
   });
-  drawMonths();
+  rebuildGroups();
 }
 
 // Turns every catchment on or off at once, keeping the tick boxes in step
@@ -1256,7 +1485,7 @@ function buildKey() {
   key.innerHTML = '';
 
   var title = document.createElement('b');
-  title.textContent = p.title;
+  title.textContent = { latest: 'Latest', average: 'Average', max: 'Max', min: 'Min' }[sampleMode] + ' ' + p.title;
   key.appendChild(title);
   addHelpButton(key, 'legendParameter', 'Parameter');   // follows the title, on the same line
 
@@ -1314,6 +1543,20 @@ function buildKey() {
   layerRow(key, 'Sample sites', 'Active sampling sites', diamondSymbol, sitesOn, function (on) {
     sitesOn = on;
     setOverlay(siteLayer, on);
+  });
+  var parkSymbol = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">' +
+                   '<rect x="2" y="3" width="14" height="12" fill="#fff3a0" stroke="#c9a800" stroke-width="2"/></svg>';
+  var waterSymbol = '<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">' +
+                    '<path d="M1 12 Q5 4 9 9 T17 6" fill="none" stroke="#1565c0" stroke-width="2"/></svg>';
+  if (showPark) layerRow(key, 'National Park', 'New Forest National Park boundary', parkSymbol, parkOn, function (on) {
+    parkOn = on;
+    showPark(on);
+    saveSettings();
+  });
+  if (showWater) layerRow(key, 'Watercourses', 'Rivers and streams', waterSymbol, waterOn, function (on) {
+    waterOn = on;
+    showWater(on);
+    saveSettings();
   });
 }
 
@@ -1393,17 +1636,11 @@ map.on('zoomend', function () {
 // tick boxes, rebuilds the key and redraws the markers
 function setParam(p) {
   currentParam = p;
-  DATA.samples.forEach(function (s) { s.category = s.cats[p]; });
-  DATA.months.forEach(function (m) {
-    markers[m].forEach(function (mk) {
-      mk.options.category = mk.wqSample.category;
-      mk.setStyle({ fillColor: DATA.colours[mk.wqSample.category] });
-    });
-  });
+  applyColours();
   DATA.legendOrder.forEach(function (c) { colourOn[c] = true; });
   buildKey();
   applyLabels();
-  rebuildGroups();
+  rebuildGroups(true);
 }
 
 document.querySelectorAll('input[name="param"]').forEach(function (radio) {
@@ -1418,6 +1655,17 @@ labelSelect.addEventListener('change', function () {
   labelMode = labelSelect.value;
   applyLabels();
   saveSettings();
+});
+
+var modeSelect = document.getElementById('mode-select');
+modeSelect.value = sampleMode;
+modeSelect.addEventListener('change', function () {
+  sampleMode = modeSelect.value;
+  map.closePopup();
+  applyColours();
+  buildKey();
+  applyLabels();
+  rebuildGroups(true);   // also saves the setting
 });
 
 buildKey();
@@ -1599,7 +1847,7 @@ setTimeout(function () {
 document.querySelectorAll('input[name="param"]').forEach(function (r) {
   r.checked = (r.value === currentParam);
 });
-document.getElementById('cluster-toggle').checked = clusteringOn;
+syncClusterBox();
 if (labelMode !== 'none') applyLabels();
 
 // Reset display settings: parameter, sample labels, basemap, grouping and the two map layers.
@@ -1612,6 +1860,9 @@ function resetDisplay() {
   labelMode = 'none';
   labelSelect.value = 'none';
 
+  sampleMode = 'latest';
+  modeSelect.value = 'latest';
+
   clusteringOn = false;
   document.getElementById('cluster-toggle').checked = false;
 
@@ -1620,6 +1871,10 @@ function resetDisplay() {
   map.removeLayer(infraLayer);
   sitesOn = false;
   map.removeLayer(siteLayer);
+  parkOn = false;
+  if (showPark) showPark(false);
+  waterOn = false;
+  if (showWater) showWater(false);
 
   toggleBaseList(false);
   setBasemap('esri-street');
